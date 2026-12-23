@@ -51,6 +51,7 @@ test("dock says what Play will do", () => {
   assert.match(V.dock(state({ requirements: [{ id: "x", name: "Bypass", installed: false }] })), /Fix it/);
   assert.match(V.dock(state({ run: { failed: true, progress: 40, bad: "A" } })), /A has a problem.*game wasn't changed/s);
   assert.doesNotMatch(V.dock(state({ run: { failed: true, progress: 96 } })), /wasn't changed/);
+  assert.match(V.dock(state({ run: { failed: true, progress: 40 } })), /Play anyway/);
 });
 
 test("every dialog renders", () => {
@@ -60,10 +61,10 @@ test("every dialog renders", () => {
     { kind: "overlaps", id: "A" }, { kind: "duel", key: "A|B", open: { values: true } }, { kind: "duel", key: "gone" }, { kind: "changes" }, { kind: "log" },
     { kind: "test", id: "A" }, { kind: "test", id: "A", result: { checked: ["a"], errors: [{ file: "a", message: "m" }], warnings: [] } },
     ...["new", "update", "same", "older"].map((status) => ({ kind: "add", info: { modFolderName: "A", status } })),
-    { kind: "remove" }, { kind: "browseItem", id: 7 }, { kind: "setup" }, ...[1, 2, 3].map((n) => ({ kind: "wizard", n })),
+    { kind: "remove" }, { kind: "remove", play: true }, { kind: "legacy", ids: ["x"] }, { kind: "browseItem", id: 7 }, { kind: "setup" }, ...[1, 2, 3].map((n) => ({ kind: "wizard", n })),
   ];
   for (const dlg of dialogs) {
-    const html = V.dialog(state({ conflicts, dlg, browse: { mods: [gb()] } }));
+    const html = V.dialog(state({ conflicts, dlg, legacy: [{ id: "x", name: "UE4SS", found: true, paths: [{ rel: "ue4ss", exists: true }] }], browse: { mods: [gb()] } }));
     assert.match(html, /id="dt"/, dlg.kind);
     assert.doesNotMatch(html, /undefined|\[object|NaN/, JSON.stringify(dlg));
   }

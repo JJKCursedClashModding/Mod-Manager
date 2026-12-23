@@ -41,6 +41,7 @@ const MAX_SHORT_DESCRIPTION = 200;
 const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ESCAPES[ch]);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const firstLetter = (text) => esc(([...text.trim()][0] || "").toUpperCase());
 const version = (v) => esc(formatVersionLabel(v));
 const modById = (S, id) => S.mods.find((m) => m.id === id);
 /** A mod that may have left the library since (e.g. "will be removed"). */
@@ -72,7 +73,7 @@ const CLASH =
  * scene. renderer.js drops images that fail to load, down to the letter tile.
  */
 function cover(mod) {
-  return `<span class="cover ${mod.icon ? "own" : ""}" data-letter="${esc((mod.title || mod.id).trim().charAt(0).toUpperCase())}"><img class="scene" src="./assets/scenes/${pickScene(mod)}.webp" alt="" draggable="false" loading="lazy">${mod.icon ? `<img class="icon" src="${esc(mod.icon)}" alt="" draggable="false">` : ""}</span>`;
+  return `<span class="cover ${mod.icon ? "own" : ""}" data-letter="${firstLetter(mod.title || mod.id)}"><img class="scene" src="./assets/scenes/${pickScene(mod)}.webp" alt="" draggable="false" loading="lazy">${mod.icon ? `<img class="icon" src="${esc(mod.icon)}" alt="" draggable="false">` : ""}</span>`;
 }
 
 /* ── Overlaps ────────────────────────────────────────────── */
@@ -208,7 +209,12 @@ function browseMods(S) {
 
 function browseCover(g) {
   const image = g.image ? `<img class="scene" src="${esc(g.image)}" alt="" draggable="false" loading="lazy">` : "";
-  return `<span class="cover ${g.warning ? "spoil" : ""}" data-letter="${esc(g.title.charAt(0).toUpperCase())}">${image}${g.warning ? `<em>${esc(g.warning)}</em>` : ""}</span>`;
+  return `<span class="cover ${g.warning ? "spoil" : ""}" data-letter="${firstLetter(g.title)}">${image}${g.warning ? `<em>${esc(g.warning)}</em>` : ""}</span>`;
+}
+
+function downloadProgress({ stage, value = 0 }) {
+  const label = { download: `${Math.floor(value * 100)}%`, unpack: "Unpacking" }[stage] || "Starting";
+  return { label, filled: stage === "unpack" ? 1 : value };
 }
 
 /** What can be done with a GameBanana mod right now. `big`: in its dialog. */
@@ -217,8 +223,7 @@ function getButton(S, g, big = false) {
   const attrs = `data-id="${g.id}" data-f="get${g.id}${big ? "d" : ""}"`;
   const progress = S.downloads[g.id];
   if (progress) {
-    const label = { download: `${Math.floor((progress.value || 0) * 100)}%`, unpack: "Unpacking" }[progress.stage] || "Starting";
-    const filled = progress.stage === "unpack" ? 1 : progress.value || 0;
+    const { label, filled } = downloadProgress(progress);
     return `<button class="${cls} busy" data-a="cancelGet" ${attrs} data-tip="Click to cancel" aria-label="Cancel getting ${esc(g.title)}"><i style="transform:scaleX(${filled})"></i><span>${label}</span></button>`;
   }
   const files = usableFiles(g);
@@ -274,7 +279,7 @@ function dock(S) {
   const run = S.run;
   if (run?.failed) {
     const safe = run.progress < 95 ? "<span>Your game wasn't changed.</span> " : "<span>The game folder may be half updated.</span> ";
-    const log = link("Log", "log");
+    const log = link("Log", "log") + (S.gameLocation ? link("Play anyway", "playRaw", "", "Starts the game without installing your changes") : "");
     if (run.checking) return say("Install failed", `<span>Finding out which mod caused it.</span> ${log}`, true) + play("Wait", "none", 'aria-disabled="true"');
     if (run.bad) {
       const mod = modOrName(S, run.bad);
@@ -445,8 +450,13 @@ const DIALOGS = {
     return `<div class="top"><div class="art">${cover(mod)}</div><div>${heading(question)}<p>${text}</p></div></div>${ok ? TRUST : ""}<div class="acts">${ok ? `<button class="btn end" data-a="close" data-f="close">Cancel</button>${button(ok, "addConfirm", { cls: "main" })}` : DONE}</div>`;
   },
 
-  remove() {
-    return `${heading("Remove mods from the game?")}<p>Everything the manager installed will be taken out of the game folder. Your library stays as it is, and files you placed there yourself are left alone.</p><div class="acts"><button class="btn end" data-a="close" data-f="close">Keep them</button>${button("Remove", "removeConfirm", { cls: "main" })}</div>`;
+  remove(S, d) {
+    return `${heading("Remove mods from the game?")}<p>${d.play ? "All your mods are off, so playing now removes the ones in your game. " : ""}Everything the manager installed will be taken out of the game folder. Your library stays as it is, and files you placed there yourself are left alone.</p><div class="acts"><button class="btn end" data-a="close" data-f="close">Keep them</button>${button(d.play ? "Remove and play" : "Remove", "removeConfirm", { cls: "main" })}</div>`;
+  },
+
+  legacy(S, d) {
+    const items = S.legacy.filter((i) => d.ids.includes(i.id));
+    return `${heading(`Delete ${joinNames(items.map((i) => esc(i.name)))}?`)}<p>This can't be undone. If you put your own Lua mods in these folders, they are deleted too.</p><p>${items.flatMap((i) => i.paths.filter((p) => p.exists).map((p) => `<code>${esc(p.rel)}</code>`)).join("<br>")}</p><div class="acts"><button class="btn end" data-a="close" data-f="close">Keep them</button>${button("Delete", "legacyConfirm", { cls: "main" })}</div>`;
   },
 
   browseItem(S, d) {
@@ -460,8 +470,8 @@ const DIALOGS = {
       .join("");
     return `<div class="art hero" ${g.warning ? `tabindex="0" aria-label="Show the cover. ${esc(g.warning)}"` : ""}>${browseCover(g)}</div>${heading(esc(g.title))}<p>By ${esc(g.author)}. ${g.version ? `${version(g.version)}. ` : ""}Added ${dateOf(g.addedAt * 1000)}. ${g.downloads.toLocaleString()} downloads, ${plural(g.likes, "like")}.</p>
       <p class="long about">${esc(g.description)}</p>
-      ${usable.length ? `${usable.length > 1 ? "<p><b>Pick which version you want</b></p>" : ""}<div class="rows">${files}</div>${TRUST}` : `<p class="warn">The manager can't install this upload. You can still open its page.</p>`}
-      <div class="acts">${button("Open on GameBanana", "url", { data: `data-url="${esc(g.url)}"` })}<button class="btn end" data-a="close" data-f="close">Close</button>${getButton(S, g, true)}</div>`;
+      ${usable.length ? `${usable.length > 1 ? "<p><b>Pick which version you want</b></p>" : ""}<div class="rows">${files}</div>${TRUST}` : `<p class="warn">${g.unchecked ? "GameBanana didn't say what's in this upload. Refresh the list to try again." : "The manager can't install this upload. You can still open its page."}</p>`}
+      <div class="acts">${button("Open on GameBanana", "url", { data: `data-url="${esc(g.url)}"` })}<button class="btn end" data-a="close" data-f="close">Close</button><span data-get="${g.id}" data-big></span></div>`;
   },
 
   setup(S) {
@@ -575,7 +585,7 @@ function domain() {
 
 const RendererViews = {
   esc, plural, modById, modOrName, overlapGroups, overlapSummary, visibleMods, usableFiles, libraryCopy, missingRequirement, fileSize,
-  library, browse, getButton, pages, bar, dock, dialog, WIDE_DIALOGS, modMenu, libraryMenu, menu, domain,
+  library, browse, getButton, downloadProgress, canRemove, pages, bar, dock, dialog, WIDE_DIALOGS, modMenu, libraryMenu, menu, domain,
 };
 if (inNode) module.exports = RendererViews;
 else globalThis.RendererViews = RendererViews;

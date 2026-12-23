@@ -10,6 +10,8 @@ test("findModRoot finds bare paks, manifests and content folders", () => {
     hasManifest: true,
   });
   assert.deepEqual(findModRoot(["M/datatables/DT.json"]), { root: "M", hasManifest: false });
+  assert.deepEqual(findModRoot(["Assets/assets/a.uasset", "Assets/readme.txt"]), { root: "Assets", hasManifest: false });
+  assert.deepEqual(findModRoot(["assets/a.uasset"]), { root: "", hasManifest: false });
 });
 
 test("findModRoot refuses non-mods and ambiguous archives", () => {
@@ -81,7 +83,7 @@ function tempLibrary(t) {
 
 test("a failed update puts the old mod back; startup restores and clears work folders", async (t) => {
   const path = require("path");
-  const { replaceFolder, cleanUpWorkFolders } = require("../lib/gamebanana");
+  const { replaceFolder, cleanUpWorkFolders } = require("../lib/workFolders");
   const { dir, write, read, list } = tempLibrary(t);
   write("Foo/a.txt", "old");
   await assert.rejects(replaceFolder(path.join(dir, "missing"), dir, "Foo"));
@@ -135,4 +137,72 @@ test("cancelling stops unpacking", async (t) => {
   const done = extractArchive(dir, "a.zip", "out", controller.signal);
   setTimeout(() => controller.abort(), 20);
   await assert.rejects(done, { name: "AbortError" });
+});
+
+test("cancelling before unpacking starts doesn't wait for the archive", async (t) => {
+  const { extractArchive } = require("../lib/extractArchive");
+  const { dir, write } = tempLibrary(t);
+  write("a.zip", "x");
+  const controller = new AbortController();
+  const done = extractArchive(dir, "a.zip", "out", controller.signal);
+  controller.abort(); // while the output folder is being made
+  await assert.rejects(done, { name: "AbortError" });
+});
+
+test("a file that can't be unpacked leaves the installed mod alone", async (t) => {
+  const path = require("path");
+  const AdmZip = require("adm-zip");
+  const { installModFromZip } = require("../lib/installModFromZip");
+  const { dir, write, read } = tempLibrary(t);
+  write("mods/Foo/manifest.json", '{"version":"1.0"}');
+  const zip = new AdmZip();
+  zip.addFile("Foo/manifest.json", Buffer.from('{"version":"2.0"}'));
+  zip.addFile("Foo/a", Buffer.from("a file"));
+  zip.addFile("Foo/a/b.txt", Buffer.from("inside it"));
+  zip.writeZip(path.join(dir, "Foo.zip"));
+  await assert.rejects(installModFromZip(path.join(dir, "Foo.zip"), path.join(dir, "mods")));
+  assert.equal(read("mods/Foo/manifest.json"), '{"version":"1.0"}');
+  assert.deepEqual(require("fs").readdirSync(path.join(dir, "mods")), ["Foo"]);
+});
+
+test("a mod whose folder is being replaced stays on", async (t) => {
+  const fs = require("fs");
+  const path = require("path");
+  const { listLibraryIds, bulkEnabledMods, syncEnabledModsWithConfig } = require("../lib/modUtils");
+  const { dir, write } = tempLibrary(t);
+  write("Bar/a.txt", "x");
+  write("Foo/a.txt", "x");
+  fs.renameSync(path.join(dir, "Foo"), path.join(dir, ".jjkmm-old-Foo"));
+  fs.mkdirSync(path.join(dir, ".jjkmm-123-x"));
+  const ids = await listLibraryIds(dir);
+  assert.deepEqual(ids.sort(), ["Bar", "Foo"]);
+  assert.deepEqual(bulkEnabledMods(ids, { enabledMods: ["Foo"], lockedMods: ["Foo"] }, false), ["Foo"]);
+  // Nothing to drop, so the config isn't written; only the present mod is returned.
+  assert.deepEqual(await syncEnabledModsWithConfig({ enabledMods: ["Bar", "Foo"] }, dir), ["Bar"]);
+});
+
+test("GameBanana: mods that fail to load aren't called uninstallable or kept for long", async (t) => {
+  const realFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = realFetch;
+  });
+  let broken = true;
+  let calls = 0;
+  globalThis.fetch = async (url) => {
+    calls++;
+    const answer = (body) => ({ ok: true, url: String(url), json: async () => body, text: async () => body });
+    if (url.includes("/Mod/Index")) return answer({ _aRecords: [{ _idRow: 1, _sName: "One" }, { _idRow: 2, _sName: "Two" }], _aMetadata: { _bIsComplete: true } });
+    if (broken || url.includes("/Mod/2/")) throw new TypeError("offline");
+    if (url.includes("RawFileList")) return answer("a.pak\na.ucas\na.utoc");
+    return answer({ _aFiles: [{ _idRow: 9, _sFile: "a.zip", _nFilesize: 3 }, { _idRow: 8, _sFile: "b.exe", _nFilesize: 3 }] });
+  };
+  const { listMods } = require("../lib/gamebanana");
+  await assert.rejects(listMods(), /isn't answering/);
+  broken = false;
+  calls = 0;
+  const [first, second] = await Promise.all([listMods(), listMods({ force: true })]);
+  assert.equal(first, second); // one load for both
+  assert.equal(calls, 4); // the .exe's contents aren't asked for
+  assert.deepEqual(first.map((m) => m.unchecked), [false, true]);
+  assert.equal(first[0].files[0].installable, true);
 });

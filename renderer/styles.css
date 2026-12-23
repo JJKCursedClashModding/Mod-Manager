@@ -126,6 +126,7 @@ h1 { font-size: 20px; margin-right: 14px; white-space: nowrap; }
 .btn.main.busy, .btn.main.busy:hover { background: var(--ground); color: var(--ink); }
 .busy i { position: absolute; inset: 0; background: var(--red); opacity: 0.55; transform-origin: left; transition: transform 0.18s linear; }
 .busy span { position: relative; }
+[data-get]:empty { display: none; }
 .had { padding: 8px 0; color: var(--ok); font-weight: 700; }
 .cover em { position: absolute; inset: 0; display: grid; place-items: center; font-style: normal; font-weight: 700; color: #fff; background: #0d0a1470; transition: opacity 0.2s; }
 .spoil::before { content: none; }

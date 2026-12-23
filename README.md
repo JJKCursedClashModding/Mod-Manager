@@ -49,7 +49,7 @@ It scans your mod folders, lets you enable/disable mods, checks required runtime
 
 ### GameBanana
 
-The **Browse** page lists the game's mods from GameBanana's public API and downloads from `gamebanana.com` only. Each download is checked against GameBanana's size and MD5, unpacked with [7z-wasm](https://github.com/use-strict/7z-wasm) (`.zip`, `.rar`, `.7z`), and added to your library turned off.
+The **Browse** page lists the game's newest 200 mods from GameBanana's public API and downloads from `gamebanana.com` only. Each download is checked against GameBanana's size, and its MD5 when GameBanana gives one, unpacked with [7z-wasm](https://github.com/use-strict/7z-wasm) (`.zip`, `.rar`, `.7z`), and added to your library turned off.
 
 - The mod is the folder with a `manifest.json`; otherwise the one with a full `.pak`/`.ucas`/`.utoc` set or known mod folders. If an upload has none, or several that fit equally well, it can only be opened on GameBanana.
 - Uploads without a `manifest.json` get one with the title, description, version and picture from their page.
@@ -254,7 +254,7 @@ When you click **Play** with changes to install, or **Install only**, the app:
    - `build/output/zModLoader_P.ucas`
 10. Copies generated files (plus any mod prebuilt packages) to `Content/Paks/~mods` and each mod's `scripts/` to the game `scripts/` folder, then removes files it installed earlier that are no longer needed.
 
-Installed files are tracked in a deploy manifest, `deploy-manifest.json` in the build folder (`build/` for source runs, `%APPDATA%\<app name>\build\` for the installed app). Files you put in `~mods` or `scripts/` yourself are never deleted. On the first run without a manifest, only the generated `zModLoader_P.*` files and byte-identical copies of library mods' prebuilt packages/scripts count as manager files. **Remove mods from the game** (in the `⋯` menu and Setup), or installing with no mods on, removes only those files. Prebuilt packages named `zModLoader_P.*` fail the build; incomplete IoStore sets (a `.utoc`/`.ucas` without the other files) are skipped with a warning.
+Installed files are tracked in a deploy manifest, `deploy-manifest.json` in the build folder (`build/` for source runs, `%APPDATA%\<app name>\build\` for the installed app). Files you put in `~mods` or `scripts/` yourself are never deleted. On the first run without a manifest, only the generated `zModLoader_P.*` files and byte-identical copies of library mods' prebuilt packages/scripts count as manager files. **Remove mods from the game** (in the `⋯` menu, or **Remove all** in Setup), or installing with no mods on, removes only those files. Prebuilt packages named `zModLoader_P.*` fail the build; incomplete IoStore sets (a `.utoc`/`.ucas` without the other files) are skipped with a warning.
 
 ## Project Scripts
 

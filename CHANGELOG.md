@@ -10,14 +10,14 @@ All notable changes to the JJK CC Mod Manager since `0.2.0`.
 - **One Play button.** It installs your changes first when there are any, then starts the game. You can also install only, or play without installing.
 - **Overlaps are grouped by the mods involved.** Pick the mod that should win and its priority is set for you.
 - **A failed install names the mod that caused it** when it can, and offers to install without it.
-- **Mods without an icon show a scene from the story mode** instead of a letter tile. If the title or folder names a character, the scene shows them.
-- Every action explains itself in a tooltip. Right-click a mod for its menu, and press `/` to search.
+- **Mods without an icon show a scene from the story mode** instead of a letter tile. If the title or folder names one of the main characters, the scene shows them.
+- Less obvious actions explain themselves in a tooltip. Right-click a mod for its menu, and press `/` to search.
 
 ### GameBanana
 
 - **Browse and get mods from GameBanana inside the app.** `.zip`, `.rar` and `.7z` uploads work. Uploads without a `manifest.json` get one made from their GameBanana page.
-- If a mod has several files you choose which one. When its author replaces the file you have, the button changes to Update. Updating keeps the priority you set.
-- Downloads can be cancelled and are checked against GameBanana's checksum. Covers marked as manga spoilers are blurred until you point at them.
+- If a mod has several files you choose which one. When its author uploads a new file in place of the one you have, the button changes to Update. Updating keeps the priority you set.
+- Downloads can be cancelled and are checked against GameBanana's size and checksum. Covers marked as manga spoilers are blurred until you point at them.
 
 ### Locks
 
@@ -25,7 +25,7 @@ All notable changes to the JJK CC Mod Manager since `0.2.0`.
 
 ### Fixes
 
-- Updating a mod from a `.jjkmod` or `.zip` file keeps the priority you set, instead of using the one in the file.
+- Updating a mod from a `.jjkmod` or `.zip` file keeps the priority you set, instead of using the one in the file. The old copy stays in place until the new one is fully unpacked.
 
 ## [0.4.0] — 2026-11-22
 

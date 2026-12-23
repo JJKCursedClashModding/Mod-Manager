@@ -53,6 +53,26 @@ function put(el, html) {
   el.renderedHtml = html;
 }
 
+/**
+ * GameBanana buttons live in their own slots. Progress only touches the bar and
+ * its number: replacing the button would swallow a click on it.
+ */
+function renderGetButtons(root) {
+  for (const slot of root.querySelectorAll("[data-get]")) {
+    const g = S.browse.mods.find((m) => m.id === Number(slot.dataset.get));
+    const progress = S.downloads[g.id];
+    const shown = slot.querySelector(".busy");
+    if (!progress || !shown) {
+      put(slot, V.getButton(S, g, "big" in slot.dataset));
+      continue;
+    }
+    const { label, filled } = V.downloadProgress(progress);
+    shown.querySelector("i").style.transform = `scaleX(${filled})`;
+    const text = shown.querySelector("span");
+    if (text.textContent !== label) text.textContent = label;
+  }
+}
+
 function renderShelf() {
   const el = $("shelf");
   const browsing = S.page === "browse";
@@ -60,9 +80,7 @@ function renderShelf() {
   el.setAttribute("aria-label", browsing ? "GameBanana mods" : "Your mods");
   if (browsing) {
     put(el, V.browse(S));
-    for (const slot of el.querySelectorAll("[data-get]")) {
-      put(slot, V.getButton(S, S.browse.mods.find((g) => g.id === Number(slot.dataset.get))));
-    }
+    renderGetButtons(el);
     return;
   }
   // Switches are updated in place, so they slide instead of being redrawn.
@@ -123,6 +141,7 @@ function renderDialog() {
   const logTop = oldLog && oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight > 30 ? oldLog.scrollTop : null;
   el.className = V.WIDE_DIALOGS.has(S.dlg.kind) ? "wide" : "";
   put(el, V.dialog(S));
+  renderGetButtons(el);
   el.shown = key;
   if (!el.open) el.showModal();
   el.scrollTop = top;
@@ -143,9 +162,10 @@ function restoreFocus(key) {
 
 function render() {
   const closing = $("dlg").open && !S.dlg;
+  const opening = S.dlg && !$("dlg").open;
   const focus = closing ? openedFrom : document.activeElement?.dataset?.f;
   if (closing) openedFrom = null;
-  else if (S.dlg && !$("dlg").open) openedFrom = focus;
+  else if (opening) openedFrom = focus;
   const hasUpdate = Boolean(S.update?.hasRelease && !S.update.upToDate);
   $("setup").classList.toggle("dotted", hasUpdate);
   $("setup").dataset.tip = hasUpdate ? "An app update is available" : "Game, folders and app settings";
@@ -155,7 +175,9 @@ function render() {
   put($("dock"), V.dock(S));
   renderDialog();
   if (closing && !focus) document.activeElement?.blur();
-  if (focus && document.activeElement?.dataset?.f !== focus) restoreFocus(focus);
+  // A dialog that just opened has put the focus on its first control.
+  if (focus && !opening && document.activeElement?.dataset?.f !== focus) restoreFocus(focus);
+  reattachMenu();
 }
 
 /** For bursts of progress messages: at most one render per frame. */
@@ -207,7 +229,25 @@ function applyTheme() {
 /* ── State from the main process ─────────────────────────── */
 
 const STATE_KEYS = ["gameLocation", "modsFolder", "modsFolderOverride", "unpackedAssetsPath", "mods", "conflicts"];
-function applyState(state, { keepFailure = false } = {}) {
+/** Counts switches and locks clicked; `savedEdits` settles once all are saved. */
+let edits = 0;
+let savedEdits = Promise.resolve();
+function trackEdit(saving) {
+  edits++;
+  savedEdits = Promise.allSettled([savedEdits, saving]);
+  return saving;
+}
+let lastToggle = 0; // only its answer has the current overlaps
+let applied = 0;
+
+/**
+ * Shows a library state. If a switch was clicked after `since`, the state may
+ * not include it, so a new one is fetched instead.
+ */
+async function applyState(state, { keepFailure = false, since = edits } = {}) {
+  if (since !== edits) return reload({ keepFailure });
+  applied++;
+  lastToggle++;
   // What failed may not apply to the changed library.
   if (S.run?.failed && !keepFailure) S.run = null;
   for (const key of STATE_KEYS) if (key in state) S[key] = state[key];
@@ -215,6 +255,15 @@ function applyState(state, { keepFailure = false } = {}) {
   S.loaded = true;
   render();
   refreshStatus();
+}
+
+async function reload(options) {
+  for (;;) {
+    await savedEdits;
+    const before = [edits, applied].join();
+    const state = await api.refreshMods();
+    if (before === [edits, applied].join()) return applyState(state, options);
+  }
 }
 
 let statusToken = 0;
@@ -259,7 +308,8 @@ async function exclusive(title, fn) {
   if (busy) return toast(BUSY);
   busy = true;
   try {
-    await fn();
+    await savedEdits;
+    await fn(edits);
   } catch (error) {
     fail(title, error);
   } finally {
@@ -287,7 +337,7 @@ function confirmAdd(info) {
 }
 
 const addFile = (path) =>
-  exclusive(path ? `Couldn't add ${path.split(/[\\/]/).pop()}` : "Couldn't add the mod", async () => {
+  exclusive(path ? `Couldn't add ${path.split(/[\\/]/).pop()}` : "Couldn't add the mod", async (since) => {
     let result;
     if (path) {
       const info = await api.previewModFile(path);
@@ -309,7 +359,7 @@ const addFile = (path) =>
       }
     }
     if (result.action === "unchanged") return;
-    applyState(result);
+    await applyState(result, { since });
     const title = V.modOrName(S, result.modFolderName).title;
     if (result.action === "updated") toast(`${title} updated to ${formatVersionLabel(result.incomingVersion)}`);
     else if (result.action === "reinstalled") toast(`${title} reinstalled`);
@@ -341,7 +391,7 @@ async function install({ play = false, removing = false } = {}) {
   S.run = run;
   show(null);
   try {
-    await savedToggles;
+    await savedEdits;
     if (removing) await api.removeInstalledMods();
     else await api.packageAllMods(S.modsFolder);
     S.run = null;
@@ -353,7 +403,8 @@ async function install({ play = false, removing = false } = {}) {
     run.message = errorText(error);
     if (!S.log.some((l) => l.error)) pushLog(run.message, true);
     // A mod can only be at fault while building, before files are copied.
-    run.checking = !removing && run.progress < 95;
+    // At 0 the build hadn't started.
+    run.checking = !removing && run.progress > 0 && run.progress < 95;
     render();
     if (run.checking) {
       const found = await api.findBrokenMod().catch(() => null);
@@ -396,6 +447,12 @@ async function installThenPlay() {
   if (await install({ play: true })) await launch();
 }
 
+async function removeMods(play) {
+  if (!(await install({ removing: true, play }))) return;
+  if (play) await launch();
+  else toast("Mods removed from the game");
+}
+
 let checkingPlay = false;
 
 /* ── Actions ─────────────────────────────────────────────── */
@@ -407,20 +464,16 @@ const PATH_ACTIONS = {
 };
 
 async function setAll(enable) {
-  await exclusive("Couldn't change your mods", async () => {
-    applyState(await (enable ? api.enableAllMods() : api.disableAllMods()));
+  await exclusive("Couldn't change your mods", async (since) => {
+    await applyState(await (enable ? api.enableAllMods() : api.disableAllMods()), { since });
     const kept = S.mods.filter((m) => m.enabled !== enable).length;
     toast(`All mods ${enable ? "on" : "off"}${kept ? `, except ${kept} locked` : ""}`);
   });
 }
 
-/** Settles when every switch clicked so far is saved. */
-let savedToggles = Promise.resolve();
-let lastToggle = 0;
-
 async function savePriority(mod, priority) {
-  await exclusive("Couldn't change the priority", async () => {
-    applyState(await api.setModPriority(mod.fullPath, priority));
+  await exclusive("Couldn't change the priority", async (since) => {
+    await applyState(await api.setModPriority(mod.fullPath, priority), { since });
     toast(`${mod.title} is now priority ${priority}`);
   });
   syncPriorities();
@@ -488,7 +541,7 @@ const actions = {
   changes: () => show({ kind: "changes" }),
   log: () => show({ kind: "log" }),
   failure: () => show({ kind: "message", title: "Install failed", text: S.run?.message || "" }),
-  remove: () => show({ kind: "remove" }),
+  remove: () => show({ kind: "remove", play: false }),
   setup() {
     show({ kind: "setup" });
     refreshSetup();
@@ -507,9 +560,7 @@ const actions = {
     if (S.run?.failed) S.run = null;
     render();
     try {
-      const saving = api.setModEnabled(mod.id, enabled);
-      savedToggles = Promise.allSettled([savedToggles, saving]);
-      const { conflicts } = await saving;
+      const { conflicts } = await trackEdit(api.setModEnabled(mod.id, enabled));
       if (conflicts && id === lastToggle) S.conflicts = conflicts;
     } catch (error) {
       const current = V.modById(S, mod.id);
@@ -521,11 +572,12 @@ const actions = {
   async lock(_, mod) {
     const locked = !mod.locked;
     try {
-      await api.setModLocked(mod.id, locked);
+      await trackEdit(api.setModLocked(mod.id, locked));
     } catch (error) {
       return fail("Couldn't change the lock", error);
     }
-    mod.locked = locked;
+    const current = V.modById(S, mod.id);
+    if (current) current.locked = locked;
     render();
     if (!S.dlg) toast(`${mod.title} ${locked ? `locked ${mod.enabled ? "on" : "off"}` : "unlocked"}`);
   },
@@ -533,7 +585,7 @@ const actions = {
     const group = V.overlapGroups(S).find((g) => g.key === S.dlg.key);
     if (!group || (group.winner === mod.id && !group.tie)) return;
     const others = group.ids.filter((id) => id !== mod.id).map((id) => V.modOrName(S, id).priority || 0);
-    savePriority(mod, Math.max(...others) + 1);
+    savePriority(mod, Math.floor(Math.max(...others)) + 1);
   },
   async test(_, mod) {
     const dlg = { kind: "test", id: mod.id, result: null };
@@ -558,9 +610,9 @@ const actions = {
       toast(`Saved ${filePath.split(/[\\/]/).pop()}`);
     }),
   manifest: (_, mod) =>
-    exclusive("Couldn't create the manifest", async () => {
+    exclusive("Couldn't create the manifest", async (since) => {
       const { created } = await api.createModManifest(mod.fullPath);
-      if (created) applyState(await api.refreshMods());
+      if (created) await applyState(await api.refreshMods(), { since });
       toast(created ? "manifest.json created" : "This mod already has a manifest.json");
     }),
   folder: (_, mod) => api.openModFolder(mod.fullPath).catch((error) => fail("Couldn't open the folder", error)),
@@ -575,8 +627,8 @@ const actions = {
   allOn: () => setAll(true),
   allOff: () => setAll(false),
   refresh: () =>
-    exclusive("Couldn't refresh", async () => {
-      applyState(await api.refreshMods());
+    exclusive("Couldn't refresh", async (since) => {
+      await applyState(await api.refreshMods(), { since });
       toast("Library refreshed");
     }),
   modsFolder: () => api.openModsFolder(S.modsFolder).catch((error) => fail("Couldn't open the folder", error)),
@@ -588,12 +640,13 @@ const actions = {
     checkingPlay = true;
     let status;
     try {
-      await savedToggles;
+      await savedEdits;
       status = await refreshStatus();
     } finally {
       checkingPlay = false;
     }
     if (status.state === "up-to-date") await launch();
+    else if (!S.mods.some((m) => m.enabled)) show({ kind: "remove", play: true });
     else await installThenPlay();
   },
   async playRaw() {
@@ -601,24 +654,23 @@ const actions = {
     await launch();
   },
   async install() {
+    if (!S.mods.some((m) => m.enabled) && V.canRemove(S)) return actions.remove();
     if (await install()) toast("Installed. Ready to play");
   },
-  retry: () => (S.run.removing ? actions.removeConfirm() : S.run.play ? installThenPlay() : actions.install()),
+  retry: () => (S.run.removing ? removeMods(S.run.play) : S.run.play ? installThenPlay() : actions.install()),
   async skipBad() {
     const { bad, play } = S.run;
     let off = false;
     await exclusive("Couldn't turn the mod off", async () => {
       await api.setModEnabled(bad, false);
-      applyState(await api.refreshMods());
+      await reload();
       off = true;
     });
     if (!off) return;
     if (play) await installThenPlay();
     else await actions.install();
   },
-  async removeConfirm() {
-    if (await install({ removing: true })) toast("Mods removed from the game");
-  },
+  removeConfirm: () => removeMods(S.dlg.play),
   async verbose() {
     try {
       S.verbose = (await api.setVerboseOutput(!S.verbose)).verboseOutput;
@@ -631,16 +683,16 @@ const actions = {
 
   // Setup
   path: ({ k }) =>
-    exclusive("Couldn't change the location", async () => {
+    exclusive("Couldn't change the location", async (since) => {
       const result = await PATH_ACTIONS[k][0]();
       if (result.cancelled) {
         if (result.error) throw new Error(result.error);
         return;
       }
-      applyState(result);
+      await applyState(result, { since });
       await refreshSetup();
     }),
-  clearPath: ({ k }) => exclusive("Couldn't reset the location", async () => applyState(await PATH_ACTIONS[k][1]())),
+  clearPath: ({ k }) => exclusive("Couldn't reset the location", async (since) => applyState(await PATH_ACTIONS[k][1](), { since })),
   requirement: ({ id }) =>
     exclusive("Couldn't install it", async () => {
       const requirement = S.requirements.find((r) => r.id === id);
@@ -650,15 +702,21 @@ const actions = {
       const ok = S.requirements.find((r) => r.id === id)?.installed === true;
       toast(ok ? `${requirement?.name || "It"} is installed` : "Still missing. Try again or check the game location");
     }),
-  legacy: () =>
-    exclusive("Couldn't delete the files", async () => {
-      const ids = [...$("dlg").querySelectorAll("[name=legacy]:checked")].map((el) => el.value);
-      if (!ids.length) return toast("Tick a file first");
+  legacy() {
+    const ids = [...$("dlg").querySelectorAll("[name=legacy]:checked")].map((el) => el.value);
+    if (!ids.length) return toast("Tick a file first");
+    show({ kind: "legacy", ids, back: S.dlg });
+  },
+  legacyConfirm() {
+    const { ids, back } = S.dlg;
+    show(back);
+    return exclusive("Couldn't delete the files", async () => {
       const { errors } = await api.deleteLegacySetup(ids);
       await refreshSetup();
       if (errors?.length) throw new Error(errors.map((e) => (typeof e === "string" ? e : e.message || JSON.stringify(e))).join("\n"));
       toast("Old files deleted");
-    }),
+    });
+  },
 
   // GameBanana
   browseOpen: ({ id }) => show({ kind: "browseItem", id: Number(id) }),
@@ -677,7 +735,7 @@ const actions = {
       const result = await api.installGameBanana(g.id, fileId);
       delete S.downloads[g.id];
       if (result.cancelled) return toast("Cancelled");
-      applyState(result.state, { keepFailure: true });
+      await reload({ keepFailure: true });
       toast(result.updated ? `${g.title} updated` : `${g.title} added. Turn it on in My mods`);
     } catch (error) {
       delete S.downloads[g.id];
@@ -691,7 +749,7 @@ const actions = {
 /** Not while an install is reading the library. */
 const BLOCKED_WHILE_INSTALLING = new Set([
   "toggle", "pick", "test", "export", "manifest", "add", "addConfirm", "allOn", "allOff", "refresh", "play", "playRaw",
-  "install", "remove", "removeConfirm", "path", "clearPath", "requirement", "legacy",
+  "install", "remove", "removeConfirm", "path", "clearPath", "requirement", "legacy", "legacyConfirm",
 ]);
 const NEEDS_MODS_FOLDER = new Set(["add", "get", "allOn", "allOff", "refresh", "modsFolder", "remove"]);
 const WAIT = "Wait for the install to finish";
@@ -747,6 +805,15 @@ function closeMenu(refocus) {
   el.remove();
   from.setAttribute("aria-expanded", "false");
   if (refocus) from.focus({ preventScroll: true });
+}
+
+/** After a redraw: ties an open menu to the new copy of the button it came from. */
+function reattachMenu() {
+  if (!menu || menu.from.isConnected) return;
+  const from = document.querySelector(`[data-f="${CSS.escape(menu.from.dataset.f)}"]`);
+  if (!from) return closeMenu();
+  menu.from = from;
+  from.setAttribute("aria-expanded", "true");
 }
 
 let tip = null; // { el, target }
@@ -840,7 +907,13 @@ document.addEventListener("toggle", (e) => {
 }, true);
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") hideTip();
-  if (e.key === "/" && !S.dlg && !e.target.matches("input")) {
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+  if (step && e.target.matches("[role=radio]")) {
+    e.preventDefault();
+    const sides = [...e.target.parentElement.querySelectorAll("[role=radio]")];
+    sides[(sides.indexOf(e.target) + step + sides.length) % sides.length].focus();
+  }
+  if (e.key === "/" && !e.ctrlKey && !e.altKey && !e.metaKey && !S.dlg && !e.target.matches("input")) {
     e.preventDefault();
     closeMenu();
     $("find").focus();
@@ -867,6 +940,8 @@ document.addEventListener("focusin", (e) => {
   else hideTip();
 });
 document.addEventListener("pointerdown", hideTip);
+document.documentElement.addEventListener("pointerleave", hideTip);
+addEventListener("blur", hideTip);
 addEventListener("scroll", (e) => {
   hideTip();
   if (e.target === document) closeMenu();
