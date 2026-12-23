@@ -514,7 +514,7 @@ function requirementButton(r) {
   return button(label, "requirement", { data: `data-id="${esc(r.id)}"`, cls: missing ? "main" : "", focus: r.id });
 }
 
-const WIDE_DIALOGS = new Set(["mod", "duel", "log", "setup", "overlaps", "browseItem"]);
+const WIDE_DIALOGS = new Set(["mod", "changes", "duel", "log", "setup", "overlaps", "browseItem"]);
 const dialog = (S) => DIALOGS[S.dlg.kind](S, S.dlg);
 
 /* ── Menus ───────────────────────────────────────────────── */

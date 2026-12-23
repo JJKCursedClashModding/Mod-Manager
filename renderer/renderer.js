@@ -442,7 +442,6 @@ const actions = {
     unpinOrder();
     S.page = v;
     S.query = $("find").value = "";
-    $("find").placeholder = v === "browse" ? "Search GameBanana" : "Search mods";
     scrollTo(0, 0);
     render();
     if (v === "browse" && !S.browse.mods) loadBrowse(false);
