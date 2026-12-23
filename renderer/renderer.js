@@ -56,7 +56,7 @@ function put(el, html) {
 function renderShelf() {
   const el = $("shelf");
   const browsing = S.page === "browse";
-  el.className = `shelf ${!browsing && S.view === "list" ? "list" : ""}`;
+  el.className = `shelf ${browsing ? "browse" : S.view === "list" ? "list" : ""}`;
   el.setAttribute("aria-label", browsing ? "GameBanana mods" : "Your mods");
   if (browsing) {
     put(el, V.browse(S));

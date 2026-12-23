@@ -64,8 +64,6 @@ const DOTS =
   '<svg width="18" height="4" fill="currentColor" aria-hidden="true"><circle cx="2" cy="2" r="2"/><circle cx="9" cy="2" r="2"/><circle cx="16" cy="2" r="2"/></svg>';
 const PADLOCK =
   '<svg width="16" height="18" viewBox="0 0 14 16" aria-hidden="true"><path d="M3.5 7V4.500a3.500 3.500 0 0 1 7 0V7" fill="none" stroke="currentColor" stroke-width="2"/><rect y="6.500" width="14" height="9.500" rx="2" fill="currentColor"/></svg>';
-const BOLT =
-  '<svg class="bolt" viewBox="0 0 200 100" preserveAspectRatio="none" aria-hidden="true"><path fill="#0d0a14" stroke="#ff2f4a" stroke-width="2" d="M0 66L48 38 42 28 88 34 80 14 128 40 122 22 200 8 140 52 146 64 98 52 106 78 58 54 64 66z"/></svg>';
 const CLASH =
   '<svg class="clash" viewBox="0 0 84 300" aria-hidden="true"><path fill="#e0142f" d="M58 0L20 96l20 6L6 196l24 4-14 100 58-128-26-6 32-84-26-4z"/><path fill="#0d0a14" d="M54 28L30 92l20 6-32 90 22 4-8 60 30-78-26-6 32-78-26-4z"/></svg>';
 
@@ -166,7 +164,7 @@ function library(S) {
   const mods = visibleMods(S);
   if (!mods.length) return empty("No mods match.", button("Show all mods", "clear"));
   if (S.view !== "list") return mods.map(modCard).join("");
-  return `<div class="line head" aria-hidden="true"><span></span><span>Mod</span><span class="what">Contents</span><span class="ovl">Overlaps</span><span class="pri" data-tip="When mods overlap, the higher number wins">Priority</span><span></span><span>On</span><span></span></div>${mods.map((m) => modLine(S, m)).join("")}`;
+  return `<div class="table"><div class="line head" aria-hidden="true"><span></span><span>Mod</span><span class="what">Contents</span><span class="ovl">Overlaps</span><span class="pri" data-tip="When mods overlap, the higher number wins">Priority</span><span></span><span>On</span><span></span></div>${mods.map((m) => modLine(S, m)).join("")}</div>`;
 }
 
 const select = (id, label, value, options) =>
@@ -256,8 +254,8 @@ function browse(S) {
 const say = (title, body, alert = false) => `<div class="say" ${alert ? 'role="alert"' : ""}><b>${title}</b>${body}</div>`;
 const link = (label, action, data = "", tip = "") =>
   `<button class="link" data-a="${action}" data-f="dock${action}" ${data} ${tip ? `data-tip="${esc(tip)}"` : ""}>${label}</button>`;
-const play = (label, action, data = "", extra = "") =>
-  `<button class="play" data-a="${action}" data-f="play" ${data}><span>${label}</span>${extra}</button>`;
+const play = (label, action, data = "") =>
+  `<button class="play" data-a="${action}" data-f="play" ${data}><span>${label}</span></button>`;
 
 const isMissing = (r) => r.installed === false || r.installed === "outdated";
 const missingRequirement = (S) => S.requirements.find(isMissing);
@@ -300,9 +298,9 @@ function dock(S) {
   if (missing) {
     const state = `${esc(missing.name)} is ${missing.installed === "outdated" ? "out of date" : "missing"}`;
     if (on) return say(`Mods won't load yet: ${state}`, link("Play anyway", "play") + links, true) + play("Fix it", "requirement", `data-id="${esc(missing.id)}"`);
-    return say("No mods on", links + link(state, "setup", "", "Mods won't load without it")) + play("Play", "play", "", BOLT);
+    return say("No mods on", links + link(state, "setup", "", "Mods won't load without it")) + play("Play", "play");
   }
-  return say(on ? `${plural(on, "mod")} on` : "No mods on", links) + play("Play", "play", "", BOLT);
+  return say(on ? `${plural(on, "mod")} on` : "No mods on", links) + play("Play", "play");
 }
 
 /* ── Dialogs ─────────────────────────────────────────────── */
