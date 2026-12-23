@@ -23,6 +23,10 @@ All notable changes to the JJK CC Mod Manager since `0.2.0`.
 
 - **Lock a mod** to make "Turn all on" and "Turn all off" skip it.
 
+### Fixes
+
+- Updating a mod from a `.jjkmod` or `.zip` file keeps the priority you set, instead of using the one in the file.
+
 ## [0.4.0] — 2026-11-22
 
 ### Mod merging and install

@@ -34,6 +34,7 @@ const OVERLAP_TYPES = {
 const CHANGE_LABELS = { added: "Will be added", removed: "Will be removed", changed: "Files or priority changed" };
 const MAX_EXACT_VALUES = 100;
 const MAX_LOG_LINES = 2000;
+const MAX_SHORT_DESCRIPTION = 200;
 
 /* ── Small helpers ───────────────────────────────────────── */
 
@@ -57,7 +58,7 @@ const row = (title, text = "", control = "") =>
 const toggle = (action, checked, label, data, focus) =>
   `<button class="sw" role="switch" aria-checked="${Boolean(checked)}" aria-label="${esc(label)}" data-a="${action}" ${data} data-f="${esc(focus)}"></button>`;
 const details = (S, key, summary, body) =>
-  `<details data-d="${key}" ${S.dlg.open?.[key] ? "open" : ""}><summary>${summary}</summary>${body}</details>`;
+  `<details data-d="${key}" ${S.dlg.open?.[key] ? "open" : ""}><summary data-f="sum${key}">${summary}</summary>${body}</details>`;
 
 const DOTS =
   '<svg width="18" height="4" fill="currentColor" aria-hidden="true"><circle cx="2" cy="2" r="2"/><circle cx="9" cy="2" r="2"/><circle cx="16" cy="2" r="2"/></svg>';
@@ -121,6 +122,8 @@ const sorters = {
   on: (a, b) => b.enabled - a.enabled || sorters.priority(a, b),
 };
 function visibleMods(S) {
+  // Just after a switch is clicked: nothing moves under the pointer.
+  if (S.pinned) return S.pinned.map((id) => modById(S, id)).filter(Boolean);
   return S.mods
     .filter((m) => S.filter === "all" || m.enabled === (S.filter === "on"))
     .filter((m) => !S.query || `${m.title} ${m.id} ${description(m)}`.toLowerCase().includes(S.query))
@@ -256,7 +259,10 @@ const link = (label, action, data = "", tip = "") =>
 const play = (label, action, data = "", extra = "") =>
   `<button class="play" data-a="${action}" data-f="play" ${data}><span>${label}</span>${extra}</button>`;
 
-const missingRequirement = (S) => S.requirements.find((r) => r.installed === false || r.installed === "outdated");
+const isMissing = (r) => r.installed === false || r.installed === "outdated";
+const missingRequirement = (S) => S.requirements.find(isMissing);
+/** Not when nothing is installed; "never" can still mean an old version's mods. */
+const canRemove = (S) => Boolean(S.modsFolder && S.status) && S.status.state !== "no-game" && S.status.installedCount !== 0;
 
 function installNote(S) {
   const status = S.status;
@@ -287,17 +293,16 @@ function dock(S) {
   if (!S.modsFolder) return say("No mods folder", "<span>Pick one in Setup.</span>", true) + play("Setup", "setup");
   const on = S.mods.filter((m) => m.enabled).length;
   const missing = missingRequirement(S);
-  if (missing && on) {
-    return say("Mods won't load yet", `<span>${esc(missing.name)} is ${missing.installed === "outdated" ? "out of date" : "missing"}.</span> ${link("Play anyway", "play")}`, true) + play("Fix it", "requirement", `data-id="${esc(missing.id)}"`);
-  }
   const overlaps = overlapGroups(S).length;
-  return (
-    say(
-      on ? `${plural(on, "mod")} on` : "No mods on",
-      link(installNote(S), "changes", "", "See what differs from the mods in your game") +
-        (overlaps ? link(plural(overlaps, "overlap"), "overlaps", "", "Mods that set the same thing to different values") : ""),
-    ) + play("Play", "play", "", BOLT)
-  );
+  const links =
+    link(installNote(S), "changes", "", "See what differs from the mods in your game") +
+    (overlaps ? link(plural(overlaps, "overlap"), "overlaps", "", "Mods that set the same thing to different values") : "");
+  if (missing) {
+    const state = `${esc(missing.name)} is ${missing.installed === "outdated" ? "out of date" : "missing"}`;
+    if (on) return say(`Mods won't load yet: ${state}`, link("Play anyway", "play") + links, true) + play("Fix it", "requirement", `data-id="${esc(missing.id)}"`);
+    return say("No mods on", links + link(state, "setup", "", "Mods won't load without it")) + play("Play", "play", "", BOLT);
+  }
+  return say(on ? `${plural(on, "mod")} on` : "No mods on", links) + play("Play", "play", "", BOLT);
 }
 
 /* ── Dialogs ─────────────────────────────────────────────── */
@@ -323,12 +328,15 @@ const DIALOGS = {
       ),
     );
     const data = forMod(mod);
-    return `<div class="top"><div class="art">${cover(mod)}</div><div>${heading(esc(mod.title))}<p>${esc(description(mod)) || "No description."}</p></div></div>
+    const about = description(mod);
+    const short = about.length > MAX_SHORT_DESCRIPTION ? `${about.slice(0, MAX_SHORT_DESCRIPTION).trimEnd()}…` : about;
+    return `<div class="top"><div class="art">${cover(mod)}</div><div>${heading(esc(mod.title))}<p>${esc(short) || "No description."}</p></div></div>
       <div class="rows">
       ${row("Use this mod", "", useSwitch(mod, "Use this mod"))}
       ${row("Lock", "Turn all on and Turn all off will skip this mod", toggle("lock", mod.locked, "Lock", data, "lk"))}
       ${row("Priority", "When mods overlap, the higher number wins", priorityInput(mod))}
       ${overlaps.join("")}
+      ${short !== about ? details(S, "about", "Full description", `<p class="long">${esc(about)}</p>`) : ""}
       ${details(S, "inside", "What's inside", `<p>${lines.join("<br>")}</p>`)}
       ${details(S, "authors", "For mod authors", `<div class="acts">${button("Test patch", "test", { data, tip: TIPS.test })}${button("Export .jjkmod", "export", { data, tip: TIPS.export })}${button("Create manifest", "manifest", { data, tip: TIPS.manifest })}${button("Open folder", "folder", { data, tip: TIPS.folder })}${button("Copy path", "copyPath", { data, tip: TIPS.copyPath })}</div>`)}
       </div><div class="acts">${mod.gamebanana ? button("GameBanana page", "url", { data: `data-url="https://gamebanana.com/mods/${Number(mod.gamebanana.modId)}"` }) : ""}${DONE}</div>`;
@@ -447,11 +455,12 @@ const DIALOGS = {
     const g = S.browse.mods?.find((m) => m.id === d.id);
     if (!g) return gone("That mod isn't on GameBanana");
     const usable = usableFiles(g);
-    const picked = d.file || libraryCopy(S, g)?.gamebanana.fileId || usable[0]?.id;
+    const mine = libraryCopy(S, g)?.gamebanana.fileId;
+    const picked = d.file || (usable.some((f) => f.id === mine) ? mine : usable[0]?.id);
     const files = usable
       .map((f) => `<label class="row">${usable.length > 1 ? `<input type="radio" name="file" value="${f.id}" data-f="file${f.id}" ${picked === f.id ? "checked" : ""}>` : ""}<div><b>${esc(f.name)}</b>${f.note ? `<p>${esc(f.note)}</p>` : ""}</div><span>${fileSize(f.size)}</span></label>`)
       .join("");
-    return `<div class="art hero">${browseCover(g)}</div>${heading(esc(g.title))}<p>By ${esc(g.author)}. ${g.version ? `${version(g.version)}. ` : ""}Added ${dateOf(g.addedAt * 1000)}. ${g.downloads.toLocaleString()} downloads, ${plural(g.likes, "like")}.</p>
+    return `<div class="art hero" ${g.warning ? `tabindex="0" aria-label="Show the cover. ${esc(g.warning)}"` : ""}>${browseCover(g)}</div>${heading(esc(g.title))}<p>By ${esc(g.author)}. ${g.version ? `${version(g.version)}. ` : ""}Added ${dateOf(g.addedAt * 1000)}. ${g.downloads.toLocaleString()} downloads, ${plural(g.likes, "like")}.</p>
       <p class="long about">${esc(g.description)}</p>
       ${usable.length ? `${usable.length > 1 ? "<p><b>Pick which version you want</b></p>" : ""}<div class="rows">${files}</div>${TRUST}` : `<p class="warn">The manager can't install this upload. You can still open its page.</p>`}
       <div class="acts">${button("Open on GameBanana", "url", { data: `data-url="${esc(g.url)}"` })}<button class="btn end" data-a="close" data-f="close">Close</button>${getButton(S, g, true)}</div>`;
@@ -461,9 +470,10 @@ const DIALOGS = {
     const path = (k, label, value, custom) =>
       row(label, value ? `<code>${esc(value)}</code>` : "Not set", (custom ? button("Reset", "clearPath", { data: `data-k="${k}"`, focus: k }) : "") + button(value ? "Change" : "Choose", "path", { data: `data-k="${k}"`, focus: k }));
     const requirements = S.requirements.map((r) => {
-      const missing = r.installed === false || r.installed === "outdated";
-      const state = r.installed === true ? "Installed" : missing ? `${r.installed === "outdated" ? "Out of date" : "Missing"}. ${esc(r.description)}` : "Can't be checked";
-      return row(esc(r.name), state, missing ? requirementButton(r) : button("Check again", "recheck", { tip: "Looks for it next to the game" }));
+      const missing = isMissing(r);
+      const why = esc([r.description, r.statusDetail].filter(Boolean).join(" "));
+      const state = r.installed === true ? "Installed" : missing ? `${r.installed === "outdated" ? "Out of date" : "Missing"}. ${why}` : "Can't be checked";
+      return row(esc(r.name), state, requirementButton(r));
     });
     const old = S.legacy.filter((i) => i.found);
     const update = S.update;
@@ -477,19 +487,20 @@ const DIALOGS = {
       ${row("Theme", "", button({ auto: "Match Windows", light: "Light", dark: "Dark" }[S.theme], "theme"))}
       ${row("Detailed install log", "Shows raw tool output", toggle("verbose", S.verbose, "Detailed install log", "", "verb"))}
       ${row("First-time setup", "Go through the three steps again", button("Start", "wizard", { data: 'data-n="1"', focus: "1" }))}
-      ${inGame ? row("Mods in the game", `${plural(inGame, "mod")} installed`, button("Remove all", "remove", { cls: "risk", tip: TIPS.remove })) : ""}</div>
+      ${canRemove(S) ? row("Mods in the game", inGame ? `${plural(inGame, "mod")} installed` : "Take out everything the manager installed", button("Remove all", "remove", { cls: "risk", tip: TIPS.remove })) : ""}</div>
       <div class="acts">${DONE}</div>`;
   },
 
   wizard(S, d) {
     const old = S.legacy.filter((i) => i.found);
     const missing = missingRequirement(S);
+    const chooseFirst = `${heading("Choose your game first")}<p>Go back to step 1 and pick the game.</p>`;
     const body = [
       () => `${heading(S.gameLocation ? "Is this your game?" : "Where is your game?")}<p>${S.gameLocation ? `<code>${esc(S.gameLocation)}</code>` : "Pick Jujutsu Kaisen CC.exe in the game's Binaries\\Win64 folder."}</p><div class="acts">${button(S.gameLocation ? "Choose another" : "Choose game", "path", { data: 'data-k="exe"', cls: S.gameLocation ? "" : "main" })}</div>`,
-      () => `${heading(old.length ? "Delete old setup files?" : "No old files left")}<p>${old.length ? "Older guides used these. You only need them if you write UE4SS Lua mods." : "There is nothing to clean up."}</p><div class="rows">${old.map((i) => `<label class="row"><input type="checkbox" name="legacy" value="${esc(i.id)}" checked><div><b>${esc(i.name)}</b><p>${i.paths.filter((p) => p.exists).map((p) => `<code>${esc(p.rel)}</code>`).join("<br>")}</p></div></label>`).join("")}</div>${old.length ? `<div class="acts">${button("Delete ticked files", "legacy")}</div>` : ""}`,
-      () => S.gameLocation
-        ? `${heading(missing ? `Install ${esc(missing.name)}` : "You're ready to play")}<p>${missing ? esc(missing.description) : "The game will load your mods."}</p>${missing ? `<div class="acts">${requirementButton(missing)}</div>` : ""}`
-        : `${heading("Choose your game first")}<p>Go back to step 1 and pick the game.</p>`,
+      () => !S.gameLocation ? chooseFirst : `${heading(old.length ? "Delete old setup files?" : "No old files left")}<p>${old.length ? "Older guides used these. You only need them if you write UE4SS Lua mods." : "There is nothing to clean up."}</p><div class="rows">${old.map((i) => `<label class="row"><input type="checkbox" name="legacy" value="${esc(i.id)}" checked><div><b>${esc(i.name)}</b><p>${i.paths.filter((p) => p.exists).map((p) => `<code>${esc(p.rel)}</code>`).join("<br>")}</p></div></label>`).join("")}</div>${old.length ? `<div class="acts">${button("Delete ticked files", "legacy")}</div>` : ""}`,
+      () => !S.gameLocation ? chooseFirst : !S.requirements.length
+        ? `${heading("Checking")}<p role="status">Looking for what the game needs to load mods.</p>`
+        : `${heading(missing ? `Install ${esc(missing.name)}` : "You're ready to play")}<p>${missing ? esc(missing.description) : "The game will load your mods."}</p>${missing ? `<div class="acts">${requirementButton(missing)}</div>` : ""}`,
     ][d.n - 1]();
     return `<p class="step">Step ${d.n} of 3</p>${body}<div class="acts last">${d.n > 1 ? button("Back", "wizard", { data: `data-n="${d.n - 1}"`, focus: "back" }) : button("Skip", "close")}${d.n < 3 ? button("Next", "wizard", { data: `data-n="${d.n + 1}"`, cls: "main end", focus: "next" }) : '<button class="btn main end" data-a="close" data-f="close">Finish</button>'}</div>`;
   },
@@ -497,11 +508,13 @@ const DIALOGS = {
 
 function requirementButton(r) {
   const bundled = r.zipPath || r.exePath;
-  if (!bundled && r.url) return button("Download", "url", { data: `data-url="${esc(r.url)}"`, cls: "main" });
-  return button(r.installed === "outdated" ? "Update" : "Install", "requirement", { data: `data-id="${esc(r.id)}"`, cls: "main", focus: r.id });
+  const missing = isMissing(r);
+  if (!bundled) return r.url ? button("Download", "url", { data: `data-url="${esc(r.url)}"`, cls: missing ? "main" : "" }) : "";
+  const label = r.installed === true ? "Reinstall" : r.installed === "outdated" ? "Update" : "Install";
+  return button(label, "requirement", { data: `data-id="${esc(r.id)}"`, cls: missing ? "main" : "", focus: r.id });
 }
 
-const WIDE_DIALOGS = new Set(["duel", "log", "setup", "overlaps", "browseItem"]);
+const WIDE_DIALOGS = new Set(["mod", "duel", "log", "setup", "overlaps", "browseItem"]);
 const dialog = (S) => DIALOGS[S.dlg.kind](S, S.dlg);
 
 /* ── Menus ───────────────────────────────────────────────── */
@@ -542,7 +555,7 @@ function libraryMenu(S) {
     null,
     ["Refresh library", "refresh", "", "Looks for mods added or changed in the mods folder"],
     ["Open mods folder", "modsFolder", "", "Shows where all your mods are kept"],
-    ...(S.status?.installedAt ? [null, ["Remove mods from the game", "remove", "", TIPS.remove, "risk"]] : []),
+    ...(canRemove(S) ? [null, ["Remove mods from the game", "remove", "", TIPS.remove, "risk"]] : []),
   ];
 }
 const menu = (items) =>

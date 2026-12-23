@@ -32,7 +32,7 @@ test("safeFolderName makes names Windows accepts", () => {
 test("describeMod marks spoilers and files that can't be installed", () => {
   const mod = describeMod(
     { _idRow: 5, _sName: "Yuki [Manga Spoilers]", _aSubmitter: { _sName: "x" } },
-    { _aFiles: [{ _idRow: 9, _sFile: "a.rar", _nFilesize: 3, _sAvResult: "clean" }, { _idRow: 8, _sFile: "b.exe" }] },
+    { _aFiles: [{ _idRow: 9, _sFile: "a.rar", _nFilesize: 3, _sAvResult: "clean" }, { _idRow: 8, _sFile: "b.exe", _nFilesize: 3 }] },
     new Map([[9, ["a.pak", "a.ucas", "a.utoc"]]]),
   );
   assert.equal(mod.title, "Yuki");
@@ -65,4 +65,74 @@ test("extractArchive unpacks a zip and keeps escaping entries inside its folder"
 
   fs.writeFileSync(path.join(dir, "bad.rar"), "not an archive");
   await assert.rejects(extractArchive(dir, "bad.rar", "out2"), /could not be unpacked/);
+});
+
+function tempLibrary(t) {
+  const fs = require("fs");
+  const path = require("path");
+  const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "jjkmm-test-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const write = (rel, text) => {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), text);
+  };
+  return { dir, write, read: (rel) => fs.readFileSync(path.join(dir, rel), "utf8"), list: () => fs.readdirSync(dir).sort() };
+}
+
+test("a failed update puts the old mod back; startup restores and clears work folders", async (t) => {
+  const path = require("path");
+  const { replaceFolder, cleanUpWorkFolders } = require("../lib/gamebanana");
+  const { dir, write, read, list } = tempLibrary(t);
+  write("Foo/a.txt", "old");
+  await assert.rejects(replaceFolder(path.join(dir, "missing"), dir, "Foo"));
+  assert.equal(read("Foo/a.txt"), "old");
+  write("new/a.txt", "new");
+  await replaceFolder(path.join(dir, "new"), dir, "Foo");
+  assert.equal(read("Foo/a.txt"), "new");
+  assert.deepEqual(list(), ["Foo"]);
+
+  write(".jjkmm-old-Bar/a.txt", "saved"); // interrupted between the two moves
+  write(".jjkmm-old-Foo/a.txt", "old"); // interrupted after them
+  write(".jjkmm-99999999-x/download.zip", "partial");
+  write(`.jjkmm-${process.ppid}-x/download.zip`, "another running app");
+  await cleanUpWorkFolders(dir);
+  assert.deepEqual(list(), [`.jjkmm-${process.ppid}-x`, "Bar", "Foo"]);
+  assert.equal(read("Foo/a.txt"), "new");
+});
+
+test("a folder only counts as from GameBanana while it's the one installed", async (t) => {
+  const fs = require("fs");
+  const path = require("path");
+  const { folderIdentity, gameBananaLinks } = require("../lib/modUtils");
+  const { dir, write } = tempLibrary(t);
+  write("Foo/a.txt", "x");
+  const config = { gamebananaMods: { Foo: { modId: 1, fileId: 2, folder: await folderIdentity(path.join(dir, "Foo")) } } };
+  assert.deepEqual([...(await gameBananaLinks(config, dir))], [["Foo", { modId: 1, fileId: 2 }]]);
+  fs.rmSync(path.join(dir, "Foo"), { recursive: true });
+  write("Foo/a.txt", "a different mod");
+  assert.equal((await gameBananaLinks(config, dir)).size, 0);
+});
+
+test("updating from a file keeps the mod's priority", async (t) => {
+  const path = require("path");
+  const AdmZip = require("adm-zip");
+  const { installModFromZip } = require("../lib/installModFromZip");
+  const { dir, write, read } = tempLibrary(t);
+  write("mods/Foo/manifest.json", '{"version":"1.0","priority":5}');
+  const zip = new AdmZip();
+  zip.addFile("Foo/manifest.json", Buffer.from('{"version":"2.0","priority":0}'));
+  zip.writeZip(path.join(dir, "Foo.zip"));
+  const result = await installModFromZip(path.join(dir, "Foo.zip"), path.join(dir, "mods"));
+  assert.equal(result.action, "updated");
+  assert.deepEqual(JSON.parse(read("mods/Foo/manifest.json")), { version: "2.0", priority: 5 });
+});
+
+test("cancelling stops unpacking", async (t) => {
+  const { extractArchive } = require("../lib/extractArchive");
+  const { dir, write } = tempLibrary(t);
+  write("a.zip", "x");
+  const controller = new AbortController();
+  const done = extractArchive(dir, "a.zip", "out", controller.signal);
+  setTimeout(() => controller.abort(), 20);
+  await assert.rejects(done, { name: "AbortError" });
 });

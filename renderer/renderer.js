@@ -40,6 +40,7 @@ const S = {
   theme: stored("theme", ["dark", "auto", "light"]),
   dlg: null, // { kind, ... } see DIALOGS in views.js
   run: null, // install in progress or failed
+  pinned: null, // mod ids in their current order, see pinOrder()
   log: [],
 };
 
@@ -71,12 +72,39 @@ function renderShelf() {
     el.innerHTML = html;
     el.renderedHtml = key;
   }
+  syncPriorities();
   for (const card of el.querySelectorAll("[data-mod]")) {
     const mod = V.modById(S, card.dataset.mod);
     card.classList.toggle("off", !mod.enabled);
     card.classList.toggle("broken", S.run?.bad === mod.id);
     card.querySelector(".sw").setAttribute("aria-checked", mod.enabled);
   }
+}
+
+/** Boxes keep what was typed even if saving failed; show the real value. */
+function syncPriorities() {
+  for (const el of document.querySelectorAll("[data-pri]")) {
+    const mod = V.modById(S, el.dataset.pri);
+    if (mod && el !== document.activeElement) el.value = mod.priority;
+  }
+}
+
+/**
+ * Keeps the shelf's order for a moment after a switch is clicked, so a second
+ * click can't land on another mod that moved into its place.
+ */
+let pinTimer;
+function pinOrder() {
+  S.pinned = S.pinned || V.visibleMods(S).map((m) => m.id);
+  clearTimeout(pinTimer);
+  pinTimer = setTimeout(() => {
+    unpinOrder();
+    render();
+  }, 1200);
+}
+function unpinOrder() {
+  clearTimeout(pinTimer);
+  S.pinned = null;
 }
 
 const dialogKey = (d) => [d.kind, d.id, d.key, d.n].join("|");
@@ -91,17 +119,33 @@ function renderDialog() {
   }
   const key = dialogKey(S.dlg);
   const top = el.shown === key ? el.scrollTop : 0;
+  const oldLog = $("logbox");
+  const logTop = oldLog && oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight > 30 ? oldLog.scrollTop : null;
   el.className = V.WIDE_DIALOGS.has(S.dlg.kind) ? "wide" : "";
   put(el, V.dialog(S));
   el.shown = key;
   if (!el.open) el.showModal();
   el.scrollTop = top;
   const log = $("logbox");
-  if (log) log.scrollTop = log.scrollHeight;
+  if (log) log.scrollTop = logTop ?? log.scrollHeight; // follows new lines unless scrolled up
+}
+
+/** Focus key of what opened the dialog; it gets focus back on closing. */
+let openedFrom = null;
+
+function restoreFocus(key) {
+  const root = S.dlg ? $("dlg") : document;
+  const find = (k) => root.querySelector(`[data-f="${CSS.escape(k)}"]`);
+  // An unlocked mod's padlock is gone: go to its cover instead.
+  const target = find(key) || (key.startsWith("k") && find(`a${key.slice(1)}`)) || (S.dlg && $("dlg"));
+  if (target && target !== document.activeElement) target.focus({ preventScroll: true });
 }
 
 function render() {
-  const focus = document.activeElement?.dataset?.f;
+  const closing = $("dlg").open && !S.dlg;
+  const focus = closing ? openedFrom : document.activeElement?.dataset?.f;
+  if (closing) openedFrom = null;
+  else if (S.dlg && !$("dlg").open) openedFrom = focus;
   const hasUpdate = Boolean(S.update?.hasRelease && !S.update.upToDate);
   $("setup").classList.toggle("dotted", hasUpdate);
   $("setup").dataset.tip = hasUpdate ? "An app update is available" : "Game, folders and app settings";
@@ -110,9 +154,8 @@ function render() {
   renderShelf();
   put($("dock"), V.dock(S));
   renderDialog();
-  if (focus && document.activeElement?.dataset?.f !== focus) {
-    (S.dlg ? $("dlg") : document).querySelector(`[data-f="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
-  }
+  if (closing && !focus) document.activeElement?.blur();
+  if (focus && document.activeElement?.dataset?.f !== focus) restoreFocus(focus);
 }
 
 /** For bursts of progress messages: at most one render per frame. */
@@ -150,7 +193,7 @@ const errorText = (error) =>
 
 /** Errors stay up until dismissed, then the previous dialog comes back. */
 function fail(title, error) {
-  const back = S.dlg?.kind === "message" ? null : S.dlg;
+  const back = S.dlg?.kind === "message" ? S.dlg.back : S.dlg;
   const message = { kind: "message", title, text: errorText(error), back };
   S.dlg = message; // not show(): the previous dialog isn't finished
   render();
@@ -164,7 +207,9 @@ function applyTheme() {
 /* ── State from the main process ─────────────────────────── */
 
 const STATE_KEYS = ["gameLocation", "modsFolder", "modsFolderOverride", "unpackedAssetsPath", "mods", "conflicts"];
-function applyState(state) {
+function applyState(state, { keepFailure = false } = {}) {
+  // What failed may not apply to the changed library.
+  if (S.run?.failed && !keepFailure) S.run = null;
   for (const key of STATE_KEYS) if (key in state) S[key] = state[key];
   S.mods = S.mods || [];
   S.loaded = true;
@@ -207,10 +252,11 @@ async function loadBrowse(force) {
   render();
 }
 
-/** Runs one library change at a time; a second click while busy is ignored. */
+/** Runs one library change at a time; a second one meanwhile is refused. */
 let busy = false;
+const BUSY = "Finish the other change first";
 async function exclusive(title, fn) {
-  if (busy) return;
+  if (busy) return toast(BUSY);
   busy = true;
   try {
     await fn();
@@ -228,7 +274,8 @@ async function exclusive(title, fn) {
 const openedFiles = [];
 
 function processOpenedFiles() {
-  if (!openedFiles.length || busy || S.dlg || installing() || !S.modsFolder) return;
+  if (!openedFiles.length || busy || S.dlg || installing() || !S.loaded) return;
+  if (!S.modsFolder) return toast("Choose your game first, then the mod file will be added");
   addFile(openedFiles.shift());
 }
 
@@ -240,7 +287,7 @@ function confirmAdd(info) {
 }
 
 const addFile = (path) =>
-  exclusive("Couldn't add the mod", async () => {
+  exclusive(path ? `Couldn't add ${path.split(/[\\/]/).pop()}` : "Couldn't add the mod", async () => {
     let result;
     if (path) {
       const info = await api.previewModFile(path);
@@ -279,6 +326,7 @@ const pushLog = (text, error = false) => {
 
 /** @returns {Promise<boolean>} whether it succeeded; failures show in the dock. */
 async function install({ play = false, removing = false } = {}) {
+  if (busy) toast(BUSY);
   if (busy || installing()) return false;
   const run = {
     step: "Starting",
@@ -293,6 +341,7 @@ async function install({ play = false, removing = false } = {}) {
   S.run = run;
   show(null);
   try {
+    await savedToggles;
     if (removing) await api.removeInstalledMods();
     else await api.packageAllMods(S.modsFolder);
     S.run = null;
@@ -318,12 +367,20 @@ async function install({ play = false, removing = false } = {}) {
   }
 }
 
+/** True from pressing Play until the launch animation ends. */
+let launching = false;
 async function launch() {
+  if (launching) return;
+  launching = true;
   try {
     await api.launchGame();
   } catch (error) {
+    launching = false;
     return fail("Couldn't start the game", error);
   }
+  setTimeout(() => {
+    launching = false;
+  }, 2500);
   const from = document.querySelector(".play").getBoundingClientRect();
   const el = document.createElement("div");
   el.className = "domain";
@@ -338,6 +395,8 @@ async function launch() {
 async function installThenPlay() {
   if (await install({ play: true })) await launch();
 }
+
+let checkingPlay = false;
 
 /* ── Actions ─────────────────────────────────────────────── */
 
@@ -355,11 +414,16 @@ async function setAll(enable) {
   });
 }
 
+/** Settles when every switch clicked so far is saved. */
+let savedToggles = Promise.resolve();
+let lastToggle = 0;
+
 async function savePriority(mod, priority) {
   await exclusive("Couldn't change the priority", async () => {
     applyState(await api.setModPriority(mod.fullPath, priority));
     toast(`${mod.title} is now priority ${priority}`);
   });
+  syncPriorities();
 }
 
 function copy(text) {
@@ -375,6 +439,7 @@ const actions = {
     show(back || null);
   },
   page({ v }) {
+    unpinOrder();
     S.page = v;
     S.query = $("find").value = "";
     $("find").placeholder = v === "browse" ? "Search GameBanana" : "Search mods";
@@ -383,6 +448,7 @@ const actions = {
     if (v === "browse" && !S.browse.mods) loadBrowse(false);
   },
   filter({ v }) {
+    unpinOrder();
     S.filter = v;
     render();
   },
@@ -392,6 +458,7 @@ const actions = {
     render();
   },
   clear() {
+    unpinOrder();
     S.query = $("find").value = "";
     S.filter = "all";
     render();
@@ -435,12 +502,16 @@ const actions = {
   // One mod
   async toggle(_, mod) {
     const enabled = !mod.enabled;
+    const id = ++lastToggle;
+    pinOrder();
     mod.enabled = enabled;
     if (S.run?.failed) S.run = null;
     render();
     try {
-      const { conflicts } = await api.setModEnabled(mod.id, enabled);
-      if (conflicts) S.conflicts = conflicts;
+      const saving = api.setModEnabled(mod.id, enabled);
+      savedToggles = Promise.allSettled([savedToggles, saving]);
+      const { conflicts } = await saving;
+      if (conflicts && id === lastToggle) S.conflicts = conflicts;
     } catch (error) {
       const current = V.modById(S, mod.id);
       if (current) current.enabled = !enabled;
@@ -513,7 +584,16 @@ const actions = {
 
   // Game
   async play() {
-    const status = await refreshStatus();
+    if (busy) return toast(BUSY);
+    if (launching || checkingPlay) return;
+    checkingPlay = true;
+    let status;
+    try {
+      await savedToggles;
+      status = await refreshStatus();
+    } finally {
+      checkingPlay = false;
+    }
     if (status.state === "up-to-date") await launch();
     else await installThenPlay();
   },
@@ -527,12 +607,13 @@ const actions = {
   retry: () => (S.run.removing ? actions.removeConfirm() : S.run.play ? installThenPlay() : actions.install()),
   async skipBad() {
     const { bad, play } = S.run;
-    try {
+    let off = false;
+    await exclusive("Couldn't turn the mod off", async () => {
       await api.setModEnabled(bad, false);
       applyState(await api.refreshMods());
-    } catch (error) {
-      return fail("Couldn't turn the mod off", error);
-    }
+      off = true;
+    });
+    if (!off) return;
     if (play) await installThenPlay();
     else await actions.install();
   },
@@ -567,12 +648,9 @@ const actions = {
       if (requirement?.url && !requirement.zipPath && !requirement.exePath) return api.openExternalUrl(requirement.url);
       S.requirements = await api.installRequirement(id);
       render();
-      toast(V.missingRequirement(S) ? "Still missing. Try again or check the game location" : `${requirement?.name || "It"} is installed`);
+      const ok = S.requirements.find((r) => r.id === id)?.installed === true;
+      toast(ok ? `${requirement?.name || "It"} is installed` : "Still missing. Try again or check the game location");
     }),
-  async recheck() {
-    await refreshSetup();
-    toast(V.missingRequirement(S) ? "Something is missing" : "Everything is installed");
-  },
   legacy: () =>
     exclusive("Couldn't delete the files", async () => {
       const ids = [...$("dlg").querySelectorAll("[name=legacy]:checked")].map((el) => el.value);
@@ -600,7 +678,7 @@ const actions = {
       const result = await api.installGameBanana(g.id, fileId);
       delete S.downloads[g.id];
       if (result.cancelled) return toast("Cancelled");
-      applyState(result.state);
+      applyState(result.state, { keepFailure: true });
       toast(result.updated ? `${g.title} updated` : `${g.title} added. Turn it on in My mods`);
     } catch (error) {
       delete S.downloads[g.id];
@@ -616,11 +694,13 @@ const BLOCKED_WHILE_INSTALLING = new Set([
   "toggle", "pick", "test", "export", "manifest", "add", "addConfirm", "allOn", "allOff", "refresh", "play", "playRaw",
   "install", "remove", "removeConfirm", "path", "clearPath", "requirement", "legacy",
 ]);
+const NEEDS_MODS_FOLDER = new Set(["add", "get", "allOn", "allOff", "refresh", "modsFolder", "remove"]);
 const WAIT = "Wait for the install to finish";
 
 function run(el) {
   const name = el.dataset.a;
   if (installing() && BLOCKED_WHILE_INSTALLING.has(name)) return toast(WAIT);
+  if (!S.modsFolder && NEEDS_MODS_FOLDER.has(name)) return toast("Choose your game in Setup first");
   actions[name](el.dataset, V.modById(S, el.dataset.id), el);
 }
 
@@ -647,6 +727,9 @@ function openMenu(items, x, y, from) {
     if (step) {
       e.preventDefault();
       buttons[(buttons.indexOf(document.activeElement) + step + buttons.length) % buttons.length].focus();
+    } else if (e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      buttons.at(e.key === "Home" ? 0 : -1).focus();
     } else if (e.key === "Escape" || e.key === "Tab") {
       e.preventDefault();
       closeMenu(true);
@@ -705,6 +788,10 @@ function showTip(target, delay) {
 
 /* ── Events ──────────────────────────────────────────────── */
 
+let pressedOn = null;
+document.addEventListener("pointerdown", (e) => {
+  pressedOn = e.target;
+}, true);
 document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-a]");
   if (menu) {
@@ -714,7 +801,8 @@ document.addEventListener("click", (e) => {
     if (reopening) return;
   }
   if (el) run(el);
-  else if (e.target === $("dlg")) actions.close(); // backdrop
+  // The backdrop, but not a text selection that ended there.
+  else if (e.target === $("dlg") && pressedOn === $("dlg")) actions.close();
 });
 document.addEventListener("contextmenu", (e) => {
   const card = e.target.closest("[data-mod]");
@@ -725,6 +813,7 @@ document.addEventListener("contextmenu", (e) => {
 document.addEventListener("change", (e) => {
   const el = e.target;
   if (el.id === "sort") {
+    unpinOrder();
     S.sort = el.value;
     localStorage.setItem("sort", S.sort);
     render();
@@ -738,6 +827,7 @@ document.addEventListener("change", (e) => {
     const mod = V.modById(S, el.dataset.pri);
     const text = el.value.trim();
     const valid = /^-?\d{1,9}$/.test(text);
+    if (valid && Number(text) === mod.priority) return void (el.value = mod.priority);
     if (valid && !installing() && !busy) return savePriority(mod, Number(text));
     el.value = mod.priority;
     toast(valid ? WAIT : "Priority must be a whole number");
@@ -753,11 +843,12 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") hideTip();
   if (e.key === "/" && !S.dlg && !e.target.matches("input")) {
     e.preventDefault();
+    closeMenu();
     $("find").focus();
   }
-  if (e.key === "Enter" && e.target.dataset?.pri) e.target.blur();
 });
 $("find").addEventListener("input", (e) => {
+  unpinOrder();
   S.query = e.target.value.trim().toLowerCase();
   render();
 });
@@ -825,6 +916,8 @@ async function start() {
   // Subscribed above; this returns files that launched the app.
   openedFiles.push(...((await api.notifyRendererReady().catch(() => [])) || []));
   if (state.configWarning) fail("Your settings file was damaged", state.configWarning);
+  // Without a game the shelf already says what to do.
+  if (state.error && state.setupWizardCompleted && !/^No game executable/.test(state.error)) fail("Couldn't load your mods", state.error);
   if (!state.setupWizardCompleted) {
     const wizard = { kind: "wizard", n: 1 };
     if (S.dlg) S.dlg.back = wizard;

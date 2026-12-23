@@ -57,7 +57,7 @@ The **Browse** page lists the game's mods from GameBanana's public API and downl
 
 ### `.jjkmod` files
 
-A `.jjkmod` file is just a zip with a `.jjkmod` extension. It must contain either a single top-level mod folder or a root-level `manifest.json`. Installing from one follows the same rules as zip installs: newer `manifest.json` versions replace older ones, the same version is reinstalled (files replaced) after a confirmation prompt, and an older version is never installed over a newer one. `__MACOSX/` folders and dotfiles such as `.DS_Store` are ignored; archives with unsafe entry names (`..`, drive letters, invalid Windows characters) are rejected.
+A `.jjkmod` file is just a zip with a `.jjkmod` extension. It must contain either a single top-level mod folder or a root-level `manifest.json`. Installing from one follows the same rules as zip installs: newer `manifest.json` versions replace older ones, the same version is reinstalled (files replaced) after a confirmation prompt, and an older version is never installed over a newer one. Replacing a mod keeps the priority it had in your library. `__MACOSX/` folders and dotfiles such as `.DS_Store` are ignored; archives with unsafe entry names (`..`, drive letters, invalid Windows characters) are rejected.
 
 The Windows installer associates `.jjkmod` with the app, so double-clicking a `.jjkmod` file installs it (the app opens/focuses and asks for confirmation first). The **Add mod** picker accepts both `.jjkmod` and `.zip`.
 
