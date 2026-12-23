@@ -15,16 +15,16 @@ It scans your mod folders, lets you enable/disable mods, checks required runtime
    npm install
    npm start
    ```
-2. On first launch, a setup wizard walks you through three steps: select `Jujutsu Kaisen CC.exe`, remove unneeded legacy files (`UE4SS` / `DataTablePatcher` — only keep them if you develop UE4SS Lua mods), and install the signature bypass. You can rerun the wizard any time from **Settings → Run setup wizard…**.
-3. Put your mods in the detected `Content/Mods` folder (or set an override in Settings).
-4. Enable the mods you want in the list.
-5. Click **Install enabled mods** to install them into `Content/Paks/~mods`.
-6. Click **Play** to launch the game.
+2. On first launch, a setup wizard walks you through three steps: select `Jujutsu Kaisen CC.exe`, remove unneeded legacy files (`UE4SS` / `DataTablePatcher` — only keep them if you develop UE4SS Lua mods), and install the signature bypass. You can rerun the wizard any time from **Setup → First-time setup**.
+3. Get mods from the **Browse** page (GameBanana), use **Add mod** for a file you downloaded, or put mod folders in the detected `Content/Mods` folder (or a folder you choose in Setup).
+4. Turn on the mods you want.
+5. Click **Play**. It installs your changes into `Content/Paks/~mods` first when there are any, then starts the game. To install without playing, click **N changes to install** next to it.
 
 ## Features
 
 - Detects mods from your `Content/Mods` folder (or a custom override).
-- Enable/disable individual mods, or toggle all mods at once.
+- Browse, download, install and update mods from [GameBanana](https://gamebanana.com/games/20062) (see below).
+- Turn individual mods on or off, or all at once. **Locked** mods are skipped by "Turn all on" and "Turn all off".
 - Shows per-mod content checklist:
   - `AssetRegistry.json`
   - prebuilt packages (`.pak/.utoc/.ucas`)
@@ -33,7 +33,7 @@ It scans your mod folders, lets you enable/disable mods, checks required runtime
   - `parameters/`
   - `pak_assets/`
   - `scripts/`
-- Search, filter (All / Enabled / Disabled), and sort (priority / name / enabled-first) the mod library.
+- Cover and list views, with search, filter (All / On / Off) and sort (priority / name / on first).
 - Overlap detection: warns when enabled mods write to the same path or row (see below).
 - Installs all enabled mods via one pipeline:
   - merges DataTable JSON files and patches cooked DataTables
@@ -42,14 +42,22 @@ It scans your mod folders, lets you enable/disable mods, checks required runtime
   - builds IoStore files (`.utoc/.ucas`) via `retoc`
   - builds registry `.pak` via `repak`
   - deploys output to game `Content/Paks/~mods`
-- Supports packaging a single mod folder into a `.jjkmod` file (you pick the save location), and creating a default `manifest.json` from a mod's Tools menu.
+- Supports packaging a single mod folder into a `.jjkmod` file (you pick the save location), and creating a default `manifest.json` from a mod's menu.
 - `.jjkmod` mod files: renamed zips containing a mod folder with `manifest.json`. Double-click one (or use **Add mod**) to install it into your library.
 - Built-in requirements checker with optional install/download actions.
 - Launch game directly from the app.
 
+### GameBanana
+
+The **Browse** page lists the game's newest 200 mods from GameBanana's public API and downloads from `gamebanana.com` only. Each download is checked against GameBanana's size, and its MD5 when GameBanana gives one, unpacked with [7z-wasm](https://github.com/use-strict/7z-wasm) (`.zip`, `.rar`, `.7z`), and added to your library turned off.
+
+- The mod is the folder with a `manifest.json`; otherwise the one with a full `.pak`/`.ucas`/`.utoc` set or known mod folders. If an upload has none, or several that fit equally well, it can only be opened on GameBanana.
+- Uploads without a `manifest.json` get one with the title, description, version and picture from their page.
+- Existing mod folders are only replaced if they came from the same GameBanana mod.
+
 ### `.jjkmod` files
 
-A `.jjkmod` file is just a zip with a `.jjkmod` extension. It must contain either a single top-level mod folder or a root-level `manifest.json`. Installing from one follows the same rules as zip installs: newer `manifest.json` versions replace older ones, the same version is reinstalled (files replaced) after a confirmation prompt, and an older version is never installed over a newer one. `__MACOSX/` folders and dotfiles such as `.DS_Store` are ignored; archives with unsafe entry names (`..`, drive letters, invalid Windows characters) are rejected.
+A `.jjkmod` file is just a zip with a `.jjkmod` extension. It must contain either a single top-level mod folder or a root-level `manifest.json`. Installing from one follows the same rules as zip installs: newer `manifest.json` versions replace older ones, the same version is reinstalled (files replaced) after a confirmation prompt, and an older version is never installed over a newer one. Replacing a mod keeps the priority it had in your library. `__MACOSX/` folders and dotfiles such as `.DS_Store` are ignored; archives with unsafe entry names (`..`, drive letters, invalid Windows characters) are rejected.
 
 The Windows installer associates `.jjkmod` with the app, so double-clicking a `.jjkmod` file installs it (the app opens/focuses and asks for confirmation first). The **Add mod** picker accepts both `.jjkmod` and `.zip`.
 
@@ -63,7 +71,7 @@ Installing from a file shows a confirmation prompt with the mod title, its versi
 - `Jujutsu Kaisen CC.exe`
 - Node.js + npm (for building/running from source)
 
-The app also checks runtime modding dependencies from the Requirements modal, including:
+The app also checks runtime modding dependencies in Setup, including:
 
 - UTOC Signature Bypass
 
@@ -132,11 +140,12 @@ A mod can contain any of the following:
 - `priority` (number, default `0`): higher wins when enabled mods overlap. Ties break alphabetically.
 - `icon` (optional): image file **relative to the mod folder** (e.g. `"icon.png"`).
   Supported types: `.png` `.jpg` `.jpeg` `.webp` `.gif` `.bmp` `.svg` `.ico`, max 512 KB.
-  Paths must stay inside the mod folder (`../` escapes are ignored). Mods without an icon get a letter tile.
+  Paths must stay inside the mod folder (`../` escapes are ignored). Mods without an icon get a scene from
+  the story mode: the character named in the title or folder (e.g. "Gojo Rework"), otherwise a place or action shot.
 
 ### Overlaps
 
-The toolbar shows a `⚠ N overlaps` button whenever **enabled** mods write to the same place:
+The bar at the bottom shows **N overlaps** whenever **enabled** mods write to the same place:
 
 - same datatable row key (`datatables/<Table>.json` → same top-level key),
 - same parameter row key (`parameters/<name>.json` → same top-level key),
@@ -144,7 +153,7 @@ The toolbar shows a `⚠ N overlaps` button whenever **enabled** mods write to t
 - same `AssetRegistry.json` `objectName`,
 - same prebuilt package file name in the mod root.
 
-Click it (or a mod's `⚠ N overlaps` badge) to see each overlap and which mod wins.
+Click it (or the count in the list view) to see which mods overlap and which one wins, then pick the one that should.
 The check reads only file paths and datatable row *keys* (never full asset bytes),
 scans each mod once, and caches results — toggling mods recomputes instantly with no disk I/O.
 Only enabled mods are checked; disabled mods never reach the packaging pipeline.
@@ -229,7 +238,7 @@ other). Each file is a datatables-style row dump mapping a **new ID** to its
 
 ## Packaging Behavior
 
-When you click **Install enabled mods**, the app:
+When you click **Play** with changes to install, or **Install only**, the app:
 
 1. Resolves enabled mods and applies mod priority (low to high, high priority wins on conflicts).
 2. Clears any stale `Content/DataTables/_ModManager` folder from older installs.
@@ -245,7 +254,7 @@ When you click **Install enabled mods**, the app:
    - `build/output/zModLoader_P.ucas`
 10. Copies generated files (plus any mod prebuilt packages) to `Content/Paks/~mods` and each mod's `scripts/` to the game `scripts/` folder, then removes files it installed earlier that are no longer needed.
 
-Installed files are tracked in a deploy manifest, `deploy-manifest.json` in the build folder (`build/` for source runs, `%APPDATA%\<app name>\build\` for the installed app). Files you put in `~mods` or `scripts/` yourself are never deleted. On the first run without a manifest, only the generated `zModLoader_P.*` files and byte-identical copies of library mods' prebuilt packages/scripts count as manager files. With no mods enabled the button reads **Remove installed mods** and removes only those files. Prebuilt packages named `zModLoader_P.*` fail the build; incomplete IoStore sets (a `.utoc`/`.ucas` without the other files) are skipped with a warning.
+Installed files are tracked in a deploy manifest, `deploy-manifest.json` in the build folder (`build/` for source runs, `%APPDATA%\<app name>\build\` for the installed app). Files you put in `~mods` or `scripts/` yourself are never deleted. On the first run without a manifest, only the generated `zModLoader_P.*` files and byte-identical copies of library mods' prebuilt packages/scripts count as manager files. **Remove mods from the game** (in the `⋯` menu, or **Remove all** in Setup), or installing with no mods on, removes only those files. Prebuilt packages named `zModLoader_P.*` fail the build; incomplete IoStore sets (a `.utoc`/`.ucas` without the other files) are skipped with a warning.
 
 ## Project Scripts
 
@@ -276,5 +285,9 @@ This project utilizes the following open-source components:
 
 * **[UniversalSigBypasser](https://github.com/rm-NoobInCoding/UniversalSigBypasser)** by [rm-NoobInCoding](https://github.com/rm-NoobInCoding)
   * Licensed under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)
+* **[7z-wasm](https://github.com/use-strict/7z-wasm)** by [use-strict](https://github.com/use-strict), a build of [7-Zip](https://www.7-zip.org/)
+  * Licensed under the GNU LGPL, with the unRAR license restriction
+* **[Dela Gothic One](https://fonts.google.com/specimen/Dela+Gothic+One)** and **[Zen Kaku Gothic New](https://fonts.google.com/specimen/Zen+Kaku+Gothic+New)** fonts
+  * Licensed under the SIL Open Font License (texts in `renderer/assets/fonts/`)
 * **[CookedDatatablePatcher](https://github.com/JJKCursedClashModding/CookedDatatablePatcher)** by [JJKCursedClashModding](https://github.com/JJKCursedClashModding)
 
