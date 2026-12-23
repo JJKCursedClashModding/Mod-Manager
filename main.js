@@ -56,11 +56,11 @@ function createWindow() {
   rendererReady = false;
   const win = new BrowserWindow({
     title: "Jujutsu Kaisen Cursed Clash Mod Manager",
-    width: 1080,
-    height: 780,
+    width: 1280,
+    height: 840,
     minWidth: 880,
     minHeight: 620,
-    backgroundColor: "#0c0e15",
+    backgroundColor: "#14111e",
     icon: path.join(__dirname, "renderer", "assets", "icon.png"),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -70,6 +70,9 @@ function createWindow() {
   });
 
   mainWin = win;
+  // The page never navigates: links go through open-external-url.
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", (event) => event.preventDefault());
   // A reload clears renderer listeners — treat it as not-ready until the
   // fresh page handshakes again, so live arrivals queue instead of loss.
   win.webContents.on("did-start-loading", () => {

@@ -11,6 +11,15 @@ contextBridge.exposeInMainWorld("modManagerApi", {
   clearModsFolderOverride: () => ipcRenderer.invoke("clear-mods-folder-override"),
   setUnpackedAssetsPath: () => ipcRenderer.invoke("set-unpacked-assets-path"),
   clearUnpackedAssetsPath: () => ipcRenderer.invoke("clear-unpacked-assets-path"),
+  setModLocked: (modId, locked) => ipcRenderer.invoke("set-mod-locked", modId, locked),
+  removeInstalledMods: () => ipcRenderer.invoke("remove-installed-mods"),
+  findBrokenMod: () => ipcRenderer.invoke("find-broken-mod"),
+  listGameBanana: (force) => ipcRenderer.invoke("gamebanana-list", force),
+  installGameBanana: (modId, fileId) => ipcRenderer.invoke("gamebanana-install", modId, fileId),
+  cancelGameBanana: (modId) => ipcRenderer.invoke("gamebanana-cancel", modId),
+  onGameBananaProgress: (callback) => {
+    ipcRenderer.on("gamebanana-progress", (_, payload) => callback(payload));
+  },
   packageAllMods: (modsFolder) => ipcRenderer.invoke("package-all-mods", modsFolder),
   installModFromZip: () => ipcRenderer.invoke("install-mod-from-zip"),
   installModFromFile: (filePath, options) => ipcRenderer.invoke("install-mod-from-file", filePath, options),

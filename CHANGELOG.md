@@ -2,6 +2,27 @@
 
 All notable changes to the JJK CC Mod Manager since `0.2.0`.
 
+## [0.5.0] — 2026-12-23
+
+### New look
+
+- **The whole app is redesigned.** Mods are shown as a shelf of covers with one switch each, or as a list with contents, overlaps and priority. Details, author tools and settings are a click away. Dark by default, with a light theme and a "match Windows" option in Setup.
+- **One Play button.** It installs your changes first when there are any, then starts the game. You can also install only, or play without installing.
+- **Overlaps are grouped by the mods involved.** Pick the mod that should win and its priority is set for you.
+- **A failed install names the mod that caused it** when it can, and offers to install without it.
+- **Mods without an icon show a scene from the story mode** instead of a letter tile. If the title or folder names a character, the scene shows them.
+- Every action explains itself in a tooltip. Right-click a mod for its menu, and press `/` to search.
+
+### GameBanana
+
+- **Browse and get mods from GameBanana inside the app.** `.zip`, `.rar` and `.7z` uploads work. Uploads without a `manifest.json` get one made from their GameBanana page.
+- If a mod has several files you choose which one. When its author replaces the file you have, the button changes to Update. Updating keeps the priority you set.
+- Downloads can be cancelled and are checked against GameBanana's checksum. Covers marked as manga spoilers are blurred until you point at them.
+
+### Locks
+
+- **Lock a mod** to make "Turn all on" and "Turn all off" skip it.
+
 ## [0.4.0] — 2026-11-22
 
 ### Mod merging and install
